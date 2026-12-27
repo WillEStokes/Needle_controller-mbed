@@ -168,6 +168,8 @@ private:
 
     /*! Threads & Timing */
     Thread _thread;
+    Mutex _streamLock;          // held while a reading is taken and sent
+    bool _streaming = false;
     EventQueue _queue;
     
     /*! Tickers */
