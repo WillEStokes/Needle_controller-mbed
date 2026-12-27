@@ -134,6 +134,9 @@ void NeedleController::getAllSensorDataMean(const Settings* data) {
 }
 
 void NeedleController::streamData() {
+    ScopedLock<Mutex> lock(_streamLock);
+    if (!_streaming) return; // stopped while this reading was waiting its turn
+
     _queueID = _queue.call_in(10ms, callback(this, &NeedleController::streamData));
     static AllData allData;
     clearAllData(&allData);
@@ -167,14 +170,20 @@ void NeedleController::streamData() {
 }
 
 void NeedleController::startAcquisitionStream(const MessageHeader* data) {
+    stopAcquisitionStream(data); // in case one is already running
     _startTime = us_ticker_read();
     _qei_x.reset();
     _qei_y.reset();
     _qei_z.reset();
-    streamData();
+    // Every reading is taken on the queue's thread. If the first were taken here, a slow one could still be using the
+    // ADC when the next began, and the stream would hang.
+    _streaming = true;
+    _queueID = _queue.call(callback(this, &NeedleController::streamData));
 }
 
 void NeedleController::stopAcquisitionStream(const MessageHeader* data) {
+    ScopedLock<Mutex> lock(_streamLock); // waits for a reading in progress to be sent
+    _streaming = false;
     _queue.cancel(_queueID);
 }
 
@@ -322,6 +331,7 @@ void NeedleController::run() {
         
         // Client disconnected
         D(printf("Client disconnected...\n"));
+        stopAcquisitionStream(NULL); // closing frees the socket, so nothing may still be using it
         _socket->close();
         
         // Indicate disconnected state
